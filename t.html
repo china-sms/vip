@@ -115,7 +115,8 @@ var CONFIG = {
 
 (function () {
   var params = new URLSearchParams(location.search);
-  var key = (params.get("k") || "").trim();
+  // 令牌支持两种写法：#日期-尾号-校验码（与 tusi 链接一致）或 ?k=xxx
+  var key = String(location.hash || "").replace(/^#/, "").trim() || (params.get("k") || "").trim();
   var demoParam = params.get("demo");
   var demo = CONFIG.DEMO || demoParam === "1" || demoParam === "empty";
   var demoEmpty = demoParam === "empty";
@@ -272,7 +273,7 @@ var CONFIG = {
 
   document.addEventListener("visibilitychange", function () { if (!document.hidden) refresh(); });
 
-  if (!demo && !/^[0-9a-f]{12,40}$/i.test(key)) {
+  if (!demo && !/^[0-9a-z-]{8,64}$/i.test(key)) {
     setState(CONFIG.TEXT.noKey, true);
     render();
     return;
