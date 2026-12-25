@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f6f8f9">
+<title>验证码</title>
+<style>
+  /* ===== 样式区：改配色/字号改这里 ===== */
+  :root {
+    color-scheme: light;
+    font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+    color: #0f1b23;
+    background: #eef2f5;
+    --card-bg: #ffffff;
+    --phone-color: #1f5e77;
+    --meta-color: #64748b;
+    --code-color: #1764bd;
+    --ok-color: #126247;
+    --err-color: #b42332;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; min-height: 100vh; background: var(--card-bg); display: flex; justify-content: center; }
+  button { font: inherit; cursor: pointer; border: 0; background: none; }
+  /* 三块信息作为整体在页面正中居中展示 */
+  .stage {
+    width: min(100%, 420px);
+    min-height: 100vh;
+    min-height: 100dvh;
+    margin: 0 auto;
+    padding: 18px 12px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 30px;
+    background: var(--card-bg);
+  }
+  .head { text-align: center; padding-bottom: 14px; border-bottom: 1px solid #e5e7eb; }
+  .meta { color: var(--meta-color); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .phone-row { display: flex; align-items: baseline; justify-content: center; gap: 8px; margin-top: 8px; }
+  .phone { color: var(--phone-color); font-size: 28px; font-weight: 700; letter-spacing: .5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .phone:active { opacity: .6; }
+  .region { color: #64748b; font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .region:empty { display: none; }
+  .code-area { display: grid; place-items: center; gap: 10px; padding: 4px 0; }
+  .code { color: var(--code-color); font-size: 46px; font-weight: 700; letter-spacing: 3px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .code:active { opacity: .6; }
+  .waiting { color: #94a3b8; font-size: 16px; font-weight: 600; }
+  .dot { display: inline-flex; gap: 5px; margin-top: 2px; }
+  .dot i { width: 7px; height: 7px; border-radius: 50%; background: #cbd5e1; animation: pulse 1.2s infinite ease-in-out; }
+  .dot i:nth-child(2) { animation-delay: .18s; }
+  .dot i:nth-child(3) { animation-delay: .36s; }
+  @keyframes pulse { 0%, 100% { opacity: .28; } 50% { opacity: 1; } }
+  .foot, .mode { display: none; }
+  .status { color: var(--err-color); font-size: 12px; font-weight: 600; min-height: 0; }
+  .status:empty { display: none; }
+  .toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); padding: 7px 14px; border-radius: 999px; background: rgba(15, 27, 35, .86); color: #fff; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+  @media (max-width: 520px) { .phone { font-size: 23px; } .code { font-size: 42px; } }
+</style>
+</head>
+<body>
+<main class="stage">
+  <div class="head">
+    <div class="meta" id="expireText">到期日：—</div>
+    <div class="phone-row">
+      <span class="region" id="regionText"></span>
+      <button type="button" id="phoneButton" class="phone" title="点击复制号码">等待号码</button>
+    </div>
+  </div>
+
+  <div class="code-area">
+    <div id="codeBox" class="waiting">等待接收验证码</div>
+    <div class="dot" id="waitDot"><i></i><i></i><i></i></div>
+    <div id="statusText" class="status"></div>
+  </div>
+</main>
+<div id="toast" class="toast"></div>
+
+<script>
+/* =====================================================================
+   配置区：一般只需要改这里
+   ===================================================================== */
+var CONFIG = {
+  // 收码站地址（结尾不带斜杠）。域名就绪后把这里换成正式 https 域名
+  API_BASE: "https://150.158.88.77/shouma",
+
+  // 自动刷新间隔（毫秒）
+  REFRESH_MS: 3000,
+
+  // 默认复制方式："code" 复制验证码，"phone" 复制号码（用户可点右下角切换，会记住）
+  DEFAULT_COPY: "code",
+
+  // 状态与提示文案
+  TEXT: {
+    connecting: "连接中",
+    ok: "接收中",
+    expired: "链接已失效",
+    offline: "连接中断",
+    noKey: "链接缺少参数",
+    waiting: "等待接收验证码",
+    waitingPhone: "等待号码"
+  },
+
+  // 演示：DEMO 改成 true，或打开链接加 ?demo=1（加 ?demo=empty 看“等待中”的样子）
+  DEMO: false,
+  MOCK: {
+    phone: "85295546720",
+    expiresAt: "2027-01-24T15:53:02.000Z",
+    code: "797143"
+  }
+};
+/* ===================================================================== */
+
+(function () {
+  var params = new URLSearchParams(location.search);
+  var key = (params.get("k") || "").trim();
+  var demoParam = params.get("demo");
+  var demo = CONFIG.DEMO || demoParam === "1" || demoParam === "empty";
+  var demoEmpty = demoParam === "empty";
+  var api = (params.get("api") || CONFIG.API_BASE).replace(/\/+$/, "");
+
+  // 验证码只保留最近 30 分钟内收到的
+  var CODE_TTL_MS = 30 * 60 * 1000;
+
+  var phoneButton = document.getElementById("phoneButton");
+  var expireText = document.getElementById("expireText");
+  var regionText = document.getElementById("regionText");
+  var codeBox = document.getElementById("codeBox");
+  var waitDot = document.getElementById("waitDot");
+  var stateText = document.getElementById("statusText");
+  var toast = document.getElementById("toast");
+
+  var copyMode = "code";
+  var current = { phone: "", code: "", expiresAt: null };
+  var loading = false;
+  var toastTimer = null;
+
+  // 自动识别国家码：+86 / 86 / 852 / 853 / 886 / 65 / 82 / 81 / 44 / 1
+  function parsePhone(value) {
+    var raw = String(value || "").trim();
+    var c = raw.replace(/[^\d+]/g, "").replace(/^\+/, "");
+    var table = [
+      { dial: "86", len: 11, name: "中国大陆", parts: [3, 4, 4] },
+      { dial: "852", len: 8, name: "香港", parts: [4, 4] },
+      { dial: "853", len: 8, name: "澳门", parts: [4, 4] },
+      { dial: "886", len: 9, name: "台湾", parts: [3, 3, 3] },
+      { dial: "65", len: 8, name: "新加坡", parts: [4, 4] },
+      { dial: "82", len: 11, name: "韩国", parts: [3, 4, 4] },
+      { dial: "81", len: 10, name: "日本", parts: [2, 4, 4] },
+      { dial: "44", len: 10, name: "英国", parts: [4, 3, 3] },
+      { dial: "1", len: 10, name: "美国/加拿大", parts: [3, 3, 4] }
+    ];
+    for (var i = 0; i < table.length; i++) {
+      var item = table[i];
+      if (c.indexOf(item.dial) !== 0) continue;
+      var rest = c.slice(item.dial.length);
+      if (rest.length !== item.len) continue;
+      var at = 0;
+      var segs = [];
+      item.parts.forEach(function (n) { segs.push(rest.slice(at, at + n)); at += n; });
+      return { display: segs.join(" "), dial: "+" + item.dial, region: item.name + " +" + item.dial };
+    }
+    if (/^\d{11}$/.test(c)) return { display: c.replace(/^(\d{3})(\d{4})(\d{4})$/, "$1 $2 $3"), dial: "", region: "" };
+    if (/^\d{8}$/.test(c)) return { display: c.replace(/^(\d{4})(\d{4})$/, "$1 $2"), dial: "", region: "" };
+    return { display: raw, dial: "", region: "" };
+  }
+
+  // 到期日：年月日
+  function formatExpire(value) {
+    var date = new Date(value || "");
+    if (isNaN(date.getTime())) return "到期日：—";
+    return "到期日：" + date.getFullYear() + "年" + (date.getMonth() + 1) + "月" + date.getDate() + "日";
+  }
+
+  function showToast(text) {
+    toast.textContent = text;
+    toast.className = "toast show";
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toast.className = "toast"; }, 1100);
+  }
+
+  function copyText(value) {
+    if (!value) return Promise.resolve();
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(value).catch(fallback);
+    return Promise.resolve(fallback());
+    function fallback() {
+      var input = document.createElement("textarea");
+      input.value = value;
+      input.style.position = "fixed";
+      input.style.opacity = "0";
+      document.body.appendChild(input);
+      input.select();
+      try { document.execCommand("copy"); } catch (e) {}
+      input.remove();
+    }
+  }
+
+  // 仅在异常（失效/断线/缺参数）时给出提示，正常状态不显示任何附加信息
+  function setState(text, isError) {
+    stateText.textContent = isError ? text : "";
+  }
+
+  function render() {
+    var parsed = parsePhone(current.phone);
+    phoneButton.textContent = current.phone ? parsed.display : CONFIG.TEXT.waitingPhone;
+    regionText.textContent = current.phone ? parsed.region : "";
+    expireText.textContent = formatExpire(current.expiresAt);
+    codeBox.textContent = "";
+    if (current.code) {
+      codeBox.className = "code";
+      codeBox.textContent = current.code;
+      waitDot.style.display = "none";
+    } else {
+      codeBox.className = "waiting";
+      codeBox.textContent = CONFIG.TEXT.waiting;
+      waitDot.style.display = "";
+    }
+  }
+
+  phoneButton.addEventListener("click", function () {
+    if (!current.phone) return;
+    copyText(current.phone);
+    showToast("已复制号码");
+  });
+
+  codeBox.addEventListener("click", function () {
+    if (!current.code) return;
+    copyText(current.code);
+    showToast("已复制验证码");
+  });
+
+  function apply(data) {
+    var list = Array.isArray(data.results) ? data.results : [];
+    // 只保留最近 30 分钟内的验证码
+    var fresh = list.filter(function (item) {
+      var at = Date.parse(item && item.at ? item.at : "");
+      return !isNaN(at) && Date.now() - at <= CODE_TTL_MS && Date.now() - at >= -60000;
+    });
+    var first = fresh[0] || {};
+    current.phone = data.phone || first.phone || "";
+    current.expiresAt = data.expiresAt || null;
+    current.code = first.code || "";
+    setState(data.active ? CONFIG.TEXT.ok : CONFIG.TEXT.expired, !data.active);
+    render();
+  }
+
+  function refresh() {
+    if (loading || document.hidden) return;
+    if (demo) {
+      apply(demoEmpty
+        ? { ok: true, active: true, phone: CONFIG.MOCK.phone, expiresAt: CONFIG.MOCK.expiresAt, results: [] }
+        : { ok: true, active: true, phone: CONFIG.MOCK.phone, expiresAt: CONFIG.MOCK.expiresAt, results: [{ phone: CONFIG.MOCK.phone, code: CONFIG.MOCK.code, at: new Date().toISOString() }] });
+      return;
+    }
+    loading = true;
+    fetch(api + "/api/t/" + encodeURIComponent(key), { cache: "no-store" })
+      .then(function (response) { if (!response.ok) throw new Error("接口不可用"); return response.json(); })
+      .then(function (data) {
+        if (!data || !data.ok) throw new Error("接口不可用");
+        apply(data);
+      })
+      .catch(function () { setState(CONFIG.TEXT.offline, true); })
+      .then(function () { loading = false; });
+  }
+
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) refresh(); });
+
+  if (!demo && !/^[0-9a-f]{12,40}$/i.test(key)) {
+    setState(CONFIG.TEXT.noKey, true);
+    render();
+    return;
+  }
+  refresh();
+  if (!demo) setInterval(refresh, CONFIG.REFRESH_MS);
+})();
+</script>
+</body>
+</html>
