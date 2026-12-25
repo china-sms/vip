@@ -39,9 +39,8 @@
   .head { text-align: center; padding-bottom: 14px; border-bottom: 1px solid #e5e7eb; }
   .meta { color: var(--meta-color); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .phone-row { display: flex; align-items: baseline; justify-content: center; gap: 8px; margin-top: 8px; }
-  .phone { color: var(--phone-color); font-size: 28px; font-weight: 700; letter-spacing: .5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .phone, .region { color: var(--phone-color); font-size: 28px; font-weight: 700; letter-spacing: .5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .phone:active { opacity: .6; }
-  .region { color: #64748b; font-size: 13px; font-weight: 600; white-space: nowrap; }
   .region:empty { display: none; }
   .code-area { display: grid; place-items: center; gap: 10px; padding: 4px 0; }
   .code { color: var(--code-color); font-size: 46px; font-weight: 700; letter-spacing: 3px; line-height: 1.1; font-variant-numeric: tabular-nums; }
@@ -57,7 +56,7 @@
   .status:empty { display: none; }
   .toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); padding: 7px 14px; border-radius: 999px; background: rgba(15, 27, 35, .86); color: #fff; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; }
   .toast.show { opacity: 1; }
-  @media (max-width: 520px) { .phone { font-size: 23px; } .code { font-size: 42px; } }
+  @media (max-width: 520px) { .phone, .region { font-size: 23px; } .code { font-size: 42px; } }
 </style>
 </head>
 <body>
@@ -211,7 +210,7 @@ var CONFIG = {
   function render() {
     var parsed = parsePhone(current.phone);
     phoneButton.textContent = current.phone ? parsed.display : CONFIG.TEXT.waitingPhone;
-    regionText.textContent = current.phone ? parsed.region : "";
+    regionText.textContent = current.phone && parsed.dial ? "(" + parsed.dial + ")" : "";
     expireText.textContent = formatExpire(current.expiresAt);
     codeBox.textContent = "";
     if (current.code) {
