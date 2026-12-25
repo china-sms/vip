@@ -52,6 +52,11 @@
   .dot i:nth-child(3) { animation-delay: .36s; }
   @keyframes pulse { 0%, 100% { opacity: .28; } 50% { opacity: 1; } }
   .foot, .mode { display: none; }
+  .actions { display: flex; justify-content: center; gap: 10px; margin-top: 4px; }
+  .actions:empty { display: none; }
+  .act { padding: 6px 14px; border: 1px solid #c9d4da; border-radius: 999px; background: #f8fafc; color: #225d77; font-size: 13px; font-weight: 600; }
+  .act:active { opacity: .6; }
+  .act.primary { border-color: #1764bd; background: #eef5ff; color: #1764bd; }
   .status { color: var(--err-color); font-size: 12px; font-weight: 600; min-height: 0; }
   .status:empty { display: none; }
   .toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); padding: 7px 14px; border-radius: 999px; background: rgba(15, 27, 35, .86); color: #fff; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; }
@@ -72,6 +77,7 @@
   <div class="code-area">
     <div id="codeBox" class="waiting">等待接收验证码</div>
     <div class="dot" id="waitDot"><i></i><i></i><i></i></div>
+    <div class="actions" id="codeActions"></div>
     <div id="statusText" class="status"></div>
   </div>
 </main>
@@ -119,20 +125,26 @@ var CONFIG = {
   var demoParam = params.get("demo");
   var demo = CONFIG.DEMO || demoParam === "1" || demoParam === "empty";
   var demoEmpty = demoParam === "empty";
+  // 演示数据的“接收时间”固定为打开页面那一刻，点「收到」后不会反复弹回旧码
+  var demoAt = new Date().toISOString();
   var api = (params.get("api") || CONFIG.API_BASE).replace(/\/+$/, "");
 
-  // 验证码只保留最近 30 分钟内收到的
-  var CODE_TTL_MS = 30 * 60 * 1000;
+  // 验证码只在收到后 1 分钟内显示，过期自动回到等待状态
+  var CODE_TTL_MS = 60 * 1000;
 
   var phoneButton = document.getElementById("phoneButton");
   var expireText = document.getElementById("expireText");
   var regionText = document.getElementById("regionText");
   var codeBox = document.getElementById("codeBox");
   var waitDot = document.getElementById("waitDot");
+  var codeActions = document.getElementById("codeActions");
   var stateText = document.getElementById("statusText");
   var toast = document.getElementById("toast");
 
-  var copyMode = "code";
+  // ackedAt：点过「收到」的时间，比它更早的验证码不再显示，避免重复弹出旧码
+  var ackedAt = 0;
+  var currentAt = 0;
+  var hideTimer = null;
   var current = { phone: "", code: "", expiresAt: null };
   var loading = false;
   var toastTimer = null;
@@ -207,6 +219,41 @@ var CONFIG = {
     stateText.textContent = isError ? text : "";
   }
 
+  function renderActions() {
+    codeActions.replaceChildren();
+    var button;
+    if (current.code) {
+      // 已经有验证码：按钮是「收到验证码」，点了就清空显示、等待下一条
+      button = document.createElement("button");
+      button.type = "button";
+      button.className = "act primary";
+      button.textContent = "收到验证码";
+      button.addEventListener("click", function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        ackedAt = Date.now();
+        current.code = "";
+        currentAt = 0;
+        render();
+        showToast("已确认，等待新验证码");
+      });
+    } else if (ackedAt) {
+      // 已确认或已过期：给出「重新接收」，只认这之后收到的验证码
+      button = document.createElement("button");
+      button.type = "button";
+      button.className = "act";
+      button.textContent = "重新接收";
+      button.addEventListener("click", function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        ackedAt = Date.now();
+        showToast("重新接收中");
+        refresh();
+      });
+    }
+    if (button) codeActions.append(button);
+  }
+
   function render() {
     var parsed = parsePhone(current.phone);
     phoneButton.textContent = current.phone ? parsed.display : CONFIG.TEXT.waitingPhone;
@@ -222,6 +269,21 @@ var CONFIG = {
       codeBox.textContent = CONFIG.TEXT.waiting;
       waitDot.style.display = "";
     }
+    renderActions();
+  }
+
+  // 显示满 1 分钟自动收起，回到等待状态
+  function scheduleHide() {
+    clearTimeout(hideTimer);
+    if (!current.code) return;
+    var left = CODE_TTL_MS - (Date.now() - currentAt);
+    if (left <= 0) { current.code = ""; render(); return; }
+    hideTimer = setTimeout(function () {
+      if (!current.code) return;
+      current.code = "";
+      currentAt = 0;
+      render();
+    }, left + 50);
   }
 
   phoneButton.addEventListener("click", function () {
@@ -238,17 +300,28 @@ var CONFIG = {
 
   function apply(data) {
     var list = Array.isArray(data.results) ? data.results : [];
-    // 只保留最近 30 分钟内的验证码
+    // 只要 1 分钟内的验证码，且要是点过「收到」之后新来的
     var fresh = list.filter(function (item) {
       var at = Date.parse(item && item.at ? item.at : "");
-      return !isNaN(at) && Date.now() - at <= CODE_TTL_MS && Date.now() - at >= -60000;
+      if (isNaN(at)) return false;
+      var age = Date.now() - at;
+      return age <= CODE_TTL_MS && age >= -60000 && at > ackedAt;
     });
     var first = fresh[0] || {};
     current.phone = data.phone || first.phone || "";
     current.expiresAt = data.expiresAt || null;
-    current.code = first.code || "";
+    if (first.code) {
+      if (first.code !== current.code) {
+        current.code = first.code;
+        currentAt = Date.parse(first.at) || Date.now();
+      }
+    } else {
+      current.code = "";
+      currentAt = 0;
+    }
     setState(data.active ? CONFIG.TEXT.ok : CONFIG.TEXT.expired, !data.active);
     render();
+    scheduleHide();
   }
 
   function refresh() {
@@ -256,7 +329,7 @@ var CONFIG = {
     if (demo) {
       apply(demoEmpty
         ? { ok: true, active: true, phone: CONFIG.MOCK.phone, expiresAt: CONFIG.MOCK.expiresAt, results: [] }
-        : { ok: true, active: true, phone: CONFIG.MOCK.phone, expiresAt: CONFIG.MOCK.expiresAt, results: [{ phone: CONFIG.MOCK.phone, code: CONFIG.MOCK.code, at: new Date().toISOString() }] });
+        : { ok: true, active: true, phone: CONFIG.MOCK.phone, expiresAt: CONFIG.MOCK.expiresAt, results: [{ phone: CONFIG.MOCK.phone, code: CONFIG.MOCK.code, at: demoAt }] });
       return;
     }
     loading = true;
